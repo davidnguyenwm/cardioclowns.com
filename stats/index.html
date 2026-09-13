@@ -423,6 +423,11 @@
         .review .stars { color: var(--warning); letter-spacing: .06em; }
         .review .rtitle { font-weight: 600; font-size: .87rem; margin-top: .12rem; }
         .review .rtext { font-size: .82rem; color: var(--text-secondary); margin-top: .1rem; line-height: 1.45; }
+        /* Mentions reuse the review layout: a title that links out, and what kind of mention it is. */
+        .review .rtitle a { color: inherit; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: var(--grid); text-underline-offset: 2px; }
+        .review .rtitle a:hover { text-decoration-color: currentColor; }
+        .review .kind { border: 1px solid var(--border); border-radius: 999px; padding: 0 .45rem; color: var(--text-secondary); }
+        .review .kind.warn { border-color: var(--warning); }
 
         /* Tables */
         .tw { overflow-x: auto; }
@@ -2132,6 +2137,90 @@ async function loadRatingCounts() {
     } catch (e) { return null; }
 }
 
+/* ---------------------------------------------------------------------------
+   Mentions — who links to us, and who says our name.
+
+   Nothing on this tab comes from CloudKit, and nothing is read live. The
+   places that know — DuckDuckGo, Google News, Reddit, GDELT — send no CORS
+   header, Bluesky's search wants a login, and a search result is only a
+   claim until someone opens the page, which a page cannot do cross-origin.
+   `scripts/web_mentions.py` (app repo) runs the sweep, opens every page a
+   search engine offered, records what is really on it, and writes
+   `mentions.json` beside this page. The file is a log: a page keeps the day
+   it was first seen across runs, and one a search stopped returning stays.
+
+   Every string in that file was written by somebody else's web page. All of
+   it is escaped, and no address reaches an href unless it is http(s).
+--------------------------------------------------------------------------- */
+
+const MENTION_KINDS = [
+    { id: "site", name: "Links to cardioclowns.com" },
+    { id: "store", name: "Links to the App Store" },
+    { id: "name", name: "Says “Cardio Clowns”" },
+];
+
+async function loadMentions() {
+    try {
+        const res = await fetch("mentions.json", { cache: "no-store" });
+        if (!res.ok) return null;
+        const body = await res.json();
+        return body && Array.isArray(body.mentions) ? body : null;
+    } catch (e) { return null; }
+}
+
+/** An address fit for an href: http(s) only. A `javascript:` URL in a scraped page must never become a link. */
+function safeHref(url) {
+    try {
+        const u = new URL(String(url));
+        return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
+    } catch (e) { return ""; }
+}
+
+const mentionFound = (m) => (Array.isArray(m.found) ? m.found : []);
+
+/** Does one mention belong under a filter button. */
+function mentionMatches(m, kind) {
+    if (kind === "unconfirmed") return !mentionFound(m).length;
+    return kind === "all" || mentionFound(m).includes(kind);
+}
+
+/**
+ * Sorts the log into what the tab shows. Every page is exactly one of:
+ *   own     — our site, the App Store listing, our own profiles; they match every query
+ *   notUs   — really says "Cardio Clowns" and is about something else
+ *   gone    — opened, and the mention is no longer on it
+ *   listed  — everything else, confirmed or not
+ * The per-kind counts overlap on purpose: a page that links to the store and
+ * says the name is both, but it is still one page.
+ */
+function mentionSummary(file, nowMs) {
+    const all = file && Array.isArray(file.mentions) ? file.mentions : [];
+    const own = all.filter((m) => m.own);
+    const notUs = all.filter((m) => !m.own && m.notUs);
+    const rest = all.filter((m) => !m.own && !m.notUs);
+    const isGone = (m) => m.checked === "page" && !mentionFound(m).length;
+    const when = (m) => m.published || m.firstSeen || 0;
+    const listed = rest.filter((m) => !isGone(m)).sort((a, b) => when(b) - when(a));
+    const count = (id) => listed.filter((m) => mentionFound(m).includes(id)).length;
+    const firstSeen = all.map((m) => m.firstSeen).filter((t) => t > 0);
+    const weekAgo = nowMs / 1000 - 7 * 86400;
+    return {
+        listed,
+        gone: rest.filter(isGone),
+        own,
+        notUs,
+        site: count("site"),
+        store: count("store"),
+        name: count("name"),
+        unconfirmed: listed.filter((m) => !mentionFound(m).length).length,
+        fresh: listed.filter((m) => (m.firstSeen || 0) >= weekAgo).length,
+        // Until the log is a week old, "new this week" is simply everything.
+        logStart: firstSeen.length ? Math.min(...firstSeen) : 0,
+        youngLog: !firstSeen.length || Math.min(...firstSeen) >= weekAgo,
+        domains: new Set(listed.map((m) => m.domain).filter(Boolean)).size,
+    };
+}
+
 /* ====================================================================
    5. Chart components
 
@@ -2327,6 +2416,8 @@ const TABS = [
     { id: "growth", name: "Growth", render: panelGrowth },
     { id: "ratings", name: "Ratings", render: panelRatings },
     { id: "featuring", name: "Featuring", render: panelFeaturing },
+    // Reads a file, not CloudKit, so it renders without waiting on (or failing with) the event load.
+    { id: "mentions", name: "Mentions", render: panelMentions, standalone: true },
     { id: "reach", name: "Reach", render: panelReach },
     { id: "builds", name: "Builds", render: panelBuilds },
     { id: "health", name: "Health", render: panelHealth },
@@ -2846,6 +2937,153 @@ function panelRatings(ev, days) {
         + "</div>";
 }
 
+/** "Sep 3", or "Nov 6, 2024" once it isn't this year — a scraped page can be years old. */
+function mentionDay(sec) {
+    const d = new Date(sec * 1000);
+    const opts = { month: "short", day: "numeric" };
+    if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+    return d.toLocaleDateString(undefined, opts);
+}
+
+function mentionRow(m, sourceName, sweptAt) {
+    const href = safeHref(m.url);
+    const title = m.title || m.url || "";
+    const found = mentionFound(m);
+    const badges = found.length
+        ? found.map((id) => '<span class="kind">' + esc((MENTION_KINDS.find((k) => k.id === id) || { name: id }).name) + "</span>").join("")
+        : '<span class="kind warn">' + esc(m.checked === "page" ? "no longer on the page"
+            : m.http ? "couldn’t open it · " + m.http : "unconfirmed") + "</span>";
+    const snippet = String(m.snippet || "");
+    return '<div class="review"><div class="meta">'
+        + "<span>" + esc(m.domain || "") + "</span>"
+        + (m.published ? "<span>" + esc(mentionDay(m.published)) + "</span>" : "")
+        + badges
+        + "</div>"
+        + '<div class="rtitle">'
+        + (href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + esc(title) + "</a>" : esc(title))
+        + "</div>"
+        + (m.reason ? '<div class="rtext">' + esc(m.reason) + "</div>" : "")
+        + (snippet ? '<div class="rtext">' + esc(snippet.length > 280 ? snippet.slice(0, 280) + "…" : snippet) + "</div>" : "")
+        + '<div class="meta" style="margin-top:.15rem"><span>found by '
+        + esc((m.sources || []).map((id) => sourceName.get(id) || id).join(", ")) + "</span>"
+        + (m.firstSeen ? "<span>first seen " + esc(mentionDay(m.firstSeen)) + "</span>" : "")
+        + (m.lastSeen && sweptAt && m.lastSeen < sweptAt
+            ? "<span>not in the last sweep’s results — last seen " + esc(mentionDay(m.lastSeen)) + "</span>" : "")
+        + "</div></div>";
+}
+
+function panelMentions() {
+    const file = state.mentions;
+    if (!file) {
+        return card("Who’s talking about us", "",
+            '<p class="empty">No <code>mentions.json</code> beside this page yet. The search engines and forums this tab reads '
+            + "don’t answer a browser, so a script does the sweep — run <code>scripts/web_mentions.py</code> in the app repo "
+            + "and commit the file it writes.</p>");
+    }
+
+    const s = mentionSummary(file, Date.now());
+    const kind = state.mentionsKind || "all";
+    const sources = Array.isArray(file.sources) ? file.sources : [];
+    const sourceName = new Map(sources.map((x) => [x.id, x.name]));
+    const failed = sources.filter((x) => !x.ok);
+
+    /* ----------------------------- 1. Totals ---------------------------- */
+
+    const hero = '<div class="hero"><div class="figure">' + esc(int(s.listed.length)) + "</div>"
+        + '<div class="cap">page' + (s.listed.length === 1 ? "" : "s") + " that link to us or say our name · on "
+        + esc(int(s.domains)) + " site" + (s.domains === 1 ? "" : "s") + "</div></div>";
+
+    const tiles = '<div class="tiles">'
+        + tile("Link to the site", int(s.site), "cardioclowns.com, any page")
+        + tile("Link to the App Store", int(s.store), "the app’s listing, any storefront")
+        + tile("Say the name", int(s.name), "with or without a link")
+        + tile("Unconfirmed", int(s.unconfirmed), "a search matched it; the page couldn’t be checked")
+        + tile("New this week", int(s.fresh), s.youngLog ? "the log is under a week old, so that’s everything" : "first seen in the last 7 days")
+        + "</div>";
+
+    const stamp = '<p class="caveat">Swept ' + esc(ago((file.at || 0) * 1000)) + " by <code>scripts/web_mentions.py</code>"
+        + (s.logStart ? ", logging since " + esc(mentionDay(s.logStart)) : "")
+        + ". A file, not a live read — re-run the script and commit it to move this."
+        + (s.own.length ? " " + int(s.own.length) + " of our own pages (the site, the App Store listing, our profiles) matched too and aren’t counted." : "")
+        + (failed.length ? " <strong>" + esc(failed.map((x) => x.name).join(", ")) + "</strong> failed on the last sweep — see “Where it looked”." : "")
+        + "</p>";
+
+    /* ------------------------------ 2. List ----------------------------- */
+
+    const filters = [{ id: "all", name: "All", n: s.listed.length }]
+        .concat(MENTION_KINDS.map((k) => ({ id: k.id, name: k.name, n: s[k.id] })))
+        .concat([{ id: "unconfirmed", name: "Unconfirmed", n: s.unconfirmed }]);
+    const buttons = '<div class="legend" style="gap:.4rem;margin-bottom:.8rem">'
+        + filters.map((f) => (
+            '<button class="kindbtn" data-kind="' + f.id + '" aria-pressed="' + (f.id === kind) + '"'
+            + ' style="padding:.28rem .6rem;font-size:.78rem;border:1px solid var(--border);border-radius:6px;'
+            + "background:" + (f.id === kind ? "var(--plane)" : "transparent") + ";"
+            + "color:var(--text-" + (f.id === kind ? "primary" : "secondary") + ');cursor:pointer">'
+            + esc(f.name) + " · " + esc(int(f.n)) + "</button>"
+        )).join("") + "</div>";
+
+    const shown = s.listed.filter((m) => mentionMatches(m, kind));
+    const list = shown.length
+        ? '<div class="reviews">' + shown.map((m) => mentionRow(m, sourceName, file.at)).join("") + "</div>"
+        : '<p class="empty">' + (s.listed.length
+            ? "Nothing under this filter."
+            : "Nobody links to us or says the name anywhere these sources can see — yet.") + "</p>";
+
+    /* --------------------------- 3. Set aside --------------------------- */
+
+    const aside = [];
+    if (s.gone.length) {
+        aside.push(card("Mentions that went away", "A search engine still had these, but the page no longer says the name or carries the link.",
+            '<div class="reviews">' + s.gone.map((m) => mentionRow(m, sourceName, file.at)).join("") + "</div>"));
+    }
+    if (s.notUs.length) {
+        aside.push(card("Same name, not us", "Pages that really do say “Cardio Clowns” about something else. Marked in the script’s <code>NOT_US</code> list, kept so they never come back as new.",
+            '<div class="reviews">' + s.notUs.map((m) => mentionRow(Object.assign({}, m, { reason: m.notUs }), sourceName, file.at)).join("") + "</div>"));
+    }
+
+    /* --------------------------- 4. Coverage ---------------------------- */
+
+    // Prose, not a table: table cells don't wrap, and a failure message is a sentence.
+    const sourceList = sources.length
+        ? '<div class="reviews">' + sources.map((x) => (
+            '<div class="review"><div class="meta">'
+            + (x.ok ? "<span>" + esc(int(x.hits) + " page" + (x.hits === 1 ? "" : "s")) + "</span>"
+                : '<span class="kind warn">failed</span>')
+            + "</div>"
+            + '<div class="rtitle">' + esc(x.name) + "</div>"
+            + (x.ok ? "" : '<div class="rtext">' + esc(String(x.error || "")) + "</div>")
+            + (x.covers ? '<div class="rtext">' + esc(x.covers) + "</div>" : "")
+            + "</div>"
+        )).join("") + "</div>"
+        : '<p class="empty">The file lists no sources.</p>';
+
+    const blind = '<div class="hbars" style="gap:.75rem">'
+        + '<p class="hint" style="margin:0"><strong>Instagram, TikTok, X, Facebook, Threads.</strong> None let a script search posts, '
+        + "and a step-battle screenshot is most likely to be posted there. Bluesky’s search needs a login.</p>"
+        + '<p class="hint" style="margin:0"><strong>Group chats.</strong> An invite sent in WhatsApp, iMessage or Slack never reaches a search engine. '
+        + "The referral loop on the Growth tab is the measure for those.</p>"
+        + '<p class="hint" style="margin:0"><strong>Clicks.</strong> A page listed here may send nobody. Which links actually bring visitors is in '
+        + "Cloudflare Web Analytics (referrers) for the site, and App Store Connect’s web and app referrer sources for the store.</p>"
+        + '<p class="hint" style="margin:0"><strong>Depth.</strong> DuckDuckGo gives page one per spelling, Mastodon only the #cardioclowns hashtag, '
+        + "and a search engine only knows what it has indexed — new articles can take days to show.</p>"
+        + "</div>";
+
+    /* ------------------------------ Render ------------------------------ */
+
+    return card("Who’s talking about us", "Pages that link to cardioclowns.com, link to the app on the App Store, or say “Cardio Clowns”. "
+            + "Found by a sweep a script runs, because almost none of the places that know will answer a browser.",
+            hero + '<div style="height:.9rem"></div>' + tiles + stamp)
+        + '<div class="grid" style="margin-top:.85rem">'
+        + card("Every mention", "Newest first, by the page’s own publish date where it gives one. A page the script opened shows what it really carries; "
+            + "one it couldn’t open shows what the search result claimed, marked unconfirmed.", buttons + list)
+        + "</div>"
+        + (aside.length ? '<div class="grid' + (aside.length > 1 ? " cols-2" : "") + '" style="margin-top:.85rem">' + aside.join("") + "</div>" : "")
+        + '<div class="grid cols-2" style="margin-top:.85rem">'
+        + card("Where it looked", "Every spelling — " + esc((file.terms || []).join(", ")) + " — through each of these.", sourceList)
+        + card("What this can’t see", "", blind)
+        + "</div>";
+}
+
 function panelReach(ev) {
     const geo = groupsGeo(ev);
 
@@ -3144,6 +3382,9 @@ const state = {
     // CloudKit, so it is never part of `load()`.
     ratings: { rows: [], at: 0, running: false, done: 0, total: 0 },
     ratingCounts: null,
+    // Mentions tab: `mentions.json`, written by scripts/web_mentions.py. Null until it exists.
+    mentions: null,
+    mentionsKind: "all",
 };
 
 function renderTabs() {
@@ -3169,6 +3410,10 @@ function renderStatus() {
 
 function renderPanel() {
     const tab = TABS.find((t) => t.id === state.tab) || TABS[0];
+    if (tab.standalone) {
+        $("#panel").innerHTML = tab.render(state.events, state.days);
+        return;
+    }
     if (state.needsToken) {
         $("#panel").innerHTML = '<section class="card"><h2>No API token saved for ' + esc(state.cfg.env) + "</h2>"
             + '<p class="hint">Tokens are scoped to the environment they were created in, so this one needs its own. '
@@ -3269,6 +3514,13 @@ document.addEventListener("click", (ev) => {
     const win = ev.target.closest("button.winbtn");
     if (win) {
         state.featHours = parseInt(win.dataset.hours, 10) || 6;
+        render();
+        return;
+    }
+
+    const kindBtn = ev.target.closest("button.kindbtn");
+    if (kindBtn) {
+        state.mentionsKind = kindBtn.dataset.kind || "all";
         render();
         return;
     }
@@ -3586,6 +3838,12 @@ function enter(cfg) {
         if (!c) return;
         state.ratingCounts = c;
         if (state.tab === "ratings") render();
+    });
+
+    loadMentions().then((m) => {
+        if (!m) return;
+        state.mentions = m;
+        if (state.tab === "mentions") render();
     });
 
     if (sealed) showUnlock();

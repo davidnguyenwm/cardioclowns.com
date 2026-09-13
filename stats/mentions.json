@@ -1,0 +1,97 @@
+{
+ "at": 1789325675,
+ "appStoreId": "6761773257",
+ "terms": [
+  "Cardio Clowns",
+  "CardioClowns",
+  "cardioclowns.com",
+  "App Store id6761773257"
+ ],
+ "sources": [
+  {
+   "id": "duckduckgo",
+   "name": "DuckDuckGo",
+   "covers": "The open web — page one of results for each spelling and the App Store id",
+   "ok": false,
+   "error": "\"cardio clowns\": bot check (captcha) — stopped here, try again in a few hours",
+   "hits": 0
+  },
+  {
+   "id": "google_news",
+   "name": "Google News",
+   "covers": "News articles, unwrapped from Google's redirect links and opened",
+   "ok": true,
+   "error": "",
+   "hits": 1
+  },
+  {
+   "id": "gdelt",
+   "name": "GDELT",
+   "covers": "News sites worldwide in their own languages, last three months",
+   "ok": true,
+   "error": "",
+   "hits": 0
+  },
+  {
+   "id": "reddit",
+   "name": "Reddit",
+   "covers": "Posts that say the name or carry a link",
+   "ok": true,
+   "error": "",
+   "hits": 0
+  },
+  {
+   "id": "hackernews",
+   "name": "Hacker News",
+   "covers": "Stories and comments",
+   "ok": true,
+   "error": "",
+   "hits": 0
+  },
+  {
+   "id": "lemmy",
+   "name": "Lemmy",
+   "covers": "Posts and comments federated to lemmy.world",
+   "ok": true,
+   "error": "",
+   "hits": 0
+  },
+  {
+   "id": "mastodon",
+   "name": "Mastodon",
+   "covers": "The #cardioclowns hashtag as seen from mastodon.social",
+   "ok": true,
+   "error": "",
+   "hits": 0
+  },
+  {
+   "id": "youtube",
+   "name": "YouTube",
+   "covers": "Videos whose title, channel or description line shows the name",
+   "ok": true,
+   "error": "",
+   "hits": 0
+  }
+ ],
+ "mentions": [
+  {
+   "url": "https://www.cracked.com/article_44278_heres-the-best-of-peloton-instructors-reading-filthy-prank-names.html",
+   "title": "Here’s the Best of Peloton Instructors Reading Filthy Prank Names | Cracked.com",
+   "snippet": "…hilarious epidemic of home exercisers pranking Peloton instructors with raunchy fake names. Here’s a viral compilation of the best of these cardio clowns to get the blood pumping straight to your Drew Peacock: There ’ s something especially hilarious about seeing this classic joke play out in…",
+   "published": 1730880000,
+   "checked": "page",
+   "found": [
+    "name"
+   ],
+   "key": "cracked.com/article_44278_heres-the-best-of-peloton-instructors-reading-filthy-prank-names.html",
+   "sources": [
+    "google_news"
+   ],
+   "domain": "cracked.com",
+   "own": false,
+   "firstSeen": 1789325392,
+   "lastSeen": 1789325675,
+   "notUs": "Uses “cardio clowns” for people pranking Peloton instructors — not the app."
+  }
+ ]
+}

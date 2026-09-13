@@ -256,6 +256,38 @@ write real events into production and are excluded on this tab only — between
 them they hold every ask past the third, which would otherwise make Apple's
 ceiling look like something users are hitting.
 
+### The Mentions tab
+
+Pages that link to cardioclowns.com, link to the app on the App Store, or say
+"Cardio Clowns". Nothing on it comes from CloudKit or is read live, so it
+renders even when CloudKit can't be reached.
+
+The places that know won't answer a browser: DuckDuckGo, Google News, Reddit
+and GDELT send no `Access-Control-Allow-Origin`, and Bluesky's search wants a
+login (only Hacker News, Lemmy and Mastodon do answer). A search result is also
+only a claim — search engines ignore quotes and match text they indexed weeks
+ago. So `scripts/web_mentions.py` in the app repo sweeps from outside a
+browser, **opens every page a search engine offered**, records what is really
+on it — a link to the site, a link to the listing, the name — and writes
+`stats/mentions.json` here. Run it and commit the file to move the list.
+
+- **The file is a log.** A page keeps the day it was first seen across runs,
+  and one a search stopped returning is kept with the day it was last seen.
+  Search results rotate; without this, "new this week" would mean nothing.
+- **Our own pages** — the site, the App Store listing, the GitHub repo, our
+  profiles — match every query. They are counted, never listed.
+- **Same name, not us.** Pages that really do say "cardio clowns" about
+  something else go in the script's `NOT_US` list with a reason, which sets
+  them aside and keeps them from coming back as new.
+- **Unconfirmed** means a search matched a page the script could not open (a
+  403, a paywall, a Google News link that would not unwrap). It stays listed,
+  marked as such.
+
+What it can't see is stated on the tab too: Instagram, TikTok, X, Facebook and
+Threads can't be searched without an account; invites shared in group chats
+never reach a search engine (the Growth tab's referral loop measures those);
+and a listed page may send nobody.
+
 ### First run
 
 Open `/stats/` and fill in the one-time form:
