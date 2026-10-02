@@ -763,7 +763,9 @@ const STORE_KEY = "ccstats.config.v1";
 const RECORD_TYPE = "AnalyticsEvent";
 const DESIRED = ["event", "params", "platform", "sessionID", "deviceID", "groupCode", "appVersion", "clientTimestamp"];
 const PAGE_SIZE = 200;           // CloudKit Web Services caps a query page here
-const MAX_PAGES = 120;           // ~24k events; beyond that we flag truncation
+const SLICE_MS = 86400000;        // one cursor per day of the window
+const SLICE_CONCURRENCY = 6;     // cursors in flight at once
+const MAX_PAGES_PER_SLICE = 100; // 20k events in one day; beyond that we flag truncation
 
 class CKError extends Error {
     constructor(message, status, body) { super(message); this.status = status; this.body = body; }
@@ -793,13 +795,41 @@ function flatten(rec) {
 }
 
 /**
- * Pages through every `AnalyticsEvent` newer than `sinceMs`.
+ * Fetches every `AnalyticsEvent` newer than `sinceMs`.
  *
- * Mirrors `AnalyticsManager.fetchRecords`: newest first, 200 per page,
- * `truncated` set when the window held more than we were willing to pull so
- * the UI can warn instead of quietly showing a partial slice.
+ * CloudKit pages are capped at 200 and each continuation depends on the
+ * previous one, so a single cursor over 30 days is ~200 serial round trips.
+ * Splitting the window into one-day slices lets SLICE_CONCURRENCY cursors run
+ * side by side, which is what makes reading the whole window affordable.
+ * `truncated` is only set if a single day blows past MAX_PAGES_PER_SLICE.
  */
 async function fetchEvents(cfg, sinceMs, onProgress) {
+    const now = Date.now();
+    const slices = [];
+    for (let hi = now; hi > sinceMs; hi -= SLICE_MS) slices.push([Math.max(sinceMs, hi - SLICE_MS), hi]);
+
+    const parts = new Array(slices.length);
+    let fetched = 0, truncated = false, next = 0;
+    const worker = async () => {
+        while (next < slices.length) {
+            const i = next++;
+            const r = await fetchSlice(cfg, slices[i][0], slices[i][1], (n) => {
+                fetched += n;
+                if (onProgress) onProgress(fetched);
+            });
+            parts[i] = r.events;
+            if (r.truncated) truncated = true;
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(SLICE_CONCURRENCY, slices.length) }, worker));
+
+    // Slices are already newest-first and in descending order, so this keeps
+    // the same ordering the single-cursor version returned.
+    return { events: parts.flat(), truncated };
+}
+
+/** One cursor over `[loMs, hiMs)`, newest first, 200 per page. */
+async function fetchSlice(cfg, loMs, hiMs, onPage) {
     const url = "https://api.apple-cloudkit.com/database/1/"
         + encodeURIComponent(cfg.container) + "/" + cfg.env
         + "/public/records/query?ckAPIToken=" + encodeURIComponent(tokenFor(cfg));
@@ -809,7 +839,11 @@ async function fetchEvents(cfg, sinceMs, onProgress) {
         filterBy: [{
             fieldName: "clientTimestamp",
             comparator: "GREATER_THAN_OR_EQUALS",
-            fieldValue: { value: sinceMs, type: "TIMESTAMP" },
+            fieldValue: { value: loMs, type: "TIMESTAMP" },
+        }, {
+            fieldName: "clientTimestamp",
+            comparator: "LESS_THAN",
+            fieldValue: { value: hiMs, type: "TIMESTAMP" },
         }],
         sortBy: [{ fieldName: "clientTimestamp", ascending: false }],
     };
@@ -846,17 +880,19 @@ async function fetchEvents(cfg, sinceMs, onProgress) {
         try { json = JSON.parse(text); } catch (e) { throw new CKError("CloudKit returned something that isn't JSON.", res.status, text); }
         if (json.serverErrorCode) throw new CKError(explainCK(res.status, text), res.status, text);
 
+        let n = 0;
         for (const rec of json.records || []) {
             // A per-record error object comes back in the same array.
             if (rec.serverErrorCode) continue;
             out.push(flatten(rec));
+            n += 1;
         }
-        if (onProgress) onProgress(out.length);
+        if (onPage) onPage(n);
 
         marker = json.continuationMarker || null;
         pages += 1;
         if (!marker) break;
-        if (pages >= MAX_PAGES) { truncated = true; break; }
+        if (pages >= MAX_PAGES_PER_SLICE) { truncated = true; break; }
     }
 
     return { events: out, truncated };
@@ -3403,7 +3439,7 @@ function renderStatus() {
         bits.push('<span class="pill"><span class="dot"></span> ' + esc(int(state.events.length)) + " events · updated " + esc(ago(state.fetchedAt)) + "</span>");
     }
     if (state.truncated) {
-        bits.push('<span class="pill warn"><span class="dot"></span> Window truncated at ' + esc(int(PAGE_SIZE * MAX_PAGES)) + " events — narrow the range for exact numbers</span>");
+        bits.push('<span class="pill warn"><span class="dot"></span> A day held more than ' + esc(int(PAGE_SIZE * MAX_PAGES_PER_SLICE)) + " events and was cut short — numbers are a lower bound</span>");
     }
     $("#status").innerHTML = bits.join("");
 }
