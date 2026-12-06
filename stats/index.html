@@ -980,7 +980,7 @@ function overview(events, days) {
     for (const e of events) {
         if (isPro(e)) proDevices.add(e.deviceID);
         if (e.params.country) countries.add(e.params.country);
-        const p = e.platform === "watchOS" ? "watchOS" : "iOS";
+        const p = platformOf(e);
         if (!byPlatform.has(p)) byPlatform.set(p, new Set());
         byPlatform.get(p).add(e.deviceID);
         if (e.groupCode) {
@@ -1000,11 +1000,11 @@ function overview(events, days) {
     for (const e of events) {
         const k = dayKey(e.ts);
         let d = perDay.get(k);
-        if (!d) { d = { devices: new Set(), sessions: new Set(), events: 0, iosDevices: new Set(), watchDevices: new Set() }; perDay.set(k, d); }
+        if (!d) { d = { devices: new Set(), sessions: new Set(), events: 0, iosDevices: new Set(), watchDevices: new Set(), androidDevices: new Set(), wearDevices: new Set() }; perDay.set(k, d); }
         d.devices.add(e.deviceID);
         d.sessions.add(e.sessionID);
         d.events += 1;
-        (e.platform === "watchOS" ? d.watchDevices : d.iosDevices).add(e.deviceID);
+        ({ watchOS: d.watchDevices, Android: d.androidDevices, WearOS: d.wearDevices }[platformOf(e)] || d.iosDevices).add(e.deviceID);
     }
     const dayKeys = fillDays(days);
     const series = dayKeys.map((k) => {
@@ -1016,6 +1016,8 @@ function overview(events, days) {
             events: d ? d.events : 0,
             ios: d ? d.iosDevices.size : 0,
             watch: d ? d.watchDevices.size : 0,
+            android: d ? d.androidDevices.size : 0,
+            wear: d ? d.wearDevices.size : 0,
         };
     });
 
@@ -1030,6 +1032,15 @@ function overview(events, days) {
         platforms: [...byPlatform].map(([k, v]) => ({ key: k, devices: v.size })).sort((a, b) => b.devices - a.devices),
         series,
     };
+}
+
+/**
+ * The four platforms the apps report. Anything unrecognised is an iPhone, as
+ * every event was before the Android and Wear OS apps existed.
+ */
+function platformOf(e) {
+    if (e.platform === "watchOS" || e.platform === "Android" || e.platform === "WearOS") return e.platform;
+    return "iOS";
 }
 
 /** Every calendar day in the window, so a quiet day is a zero and not a gap. */
@@ -1518,11 +1529,11 @@ function versionIsNewer(a, b) {
 
 /** `AnalyticsManager.fetchVersionAdoption` — who is on which build. */
 function versionAdoption(events) {
-    const tallies = { iOS: new Map(), watchOS: new Map() };
-    const newest = { iOS: new Map(), watchOS: new Map() };
+    const tallies = { iOS: new Map(), watchOS: new Map(), Android: new Map(), WearOS: new Map() };
+    const newest = { iOS: new Map(), watchOS: new Map(), Android: new Map(), WearOS: new Map() };
 
     for (const e of events) {
-        const plat = e.platform === "watchOS" ? "watchOS" : "iOS";
+        const plat = platformOf(e);
         const version = e.appVersion || "unknown";
         let t = tallies[plat].get(version);
         if (!t) { t = { ever: new Set(), events: 0, arrivals: new Set(), installs: new Set(), lastSeen: 0 }; tallies[plat].set(version, t); }
@@ -1556,6 +1567,10 @@ function versionAdoption(events) {
         watch: rows("watchOS"),
         phoneUsers: newest.iOS.size,
         watchUsers: newest.watchOS.size,
+        android: rows("Android"),
+        wear: rows("WearOS"),
+        androidUsers: newest.Android.size,
+        wearUsers: newest.WearOS.size,
     };
 }
 
@@ -2507,11 +2522,14 @@ function panelOverview(ev, days) {
             + partial)
         + "</div>"
         + '<div class="grid cols-2" style="margin-top:.85rem">'
-        + card("iPhone vs Apple Watch", "Devices seen on each platform per day. The phone and its paired watch share one device id, so a device can appear in both.",
+        + card("Devices by platform", "Devices seen on each platform per day. A phone and its paired watch share one device id, so a device can appear on both. Android and Wear OS show once they report.",
             timeseries([
                 { name: "iPhone", points: o.series.map((d) => d.ios) },
                 { name: "Apple Watch", points: o.series.map((d) => d.watch), color: cssvar("--series-2") },
-            ], { labels, aria: "iPhone versus Apple Watch devices per day" }) + partial)
+            ].concat(o.series.some((d) => d.android || d.wear) ? [
+                { name: "Android", points: o.series.map((d) => d.android), color: cssvar("--series-3") },
+                { name: "Wear OS", points: o.series.map((d) => d.wear), color: cssvar("--series-4") },
+            ] : []), { labels, aria: "Devices per platform per day" }) + partial)
         + card("Where the attention goes", "Screens and tabs opened, all cohorts.", hbars(topScreens))
         + "</div>"
         + '<div class="grid" style="margin-top:.85rem">'

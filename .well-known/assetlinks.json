@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.davidnguyen.cardioclowns",
+      "sha256_cert_fingerprints": [
+        "72:61:8F:A1:B1:4F:A4:8F:9A:ED:EF:9E:70:38:24:2F:E1:4A:97:88:45:4B:30:03:F6:A4:AD:DF:01:62:FE:77"
+      ]
+    }
+  }
+]

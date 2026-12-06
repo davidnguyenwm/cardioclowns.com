@@ -29,6 +29,7 @@
          inert before launch and correct after, with nothing to edit. -->
     <meta name="apple-itunes-app" content="app-id=6761773257">
     <script src="/appstore.js"></script>
+    <script src="/playstore.js"></script>
     <script src="/analytics.js"></script>
     <script>
         // Rewrites the tag above with campaign attribution. Here, rather than
@@ -922,6 +923,8 @@
     // always generates /join/CODE — and the cost is one stray row in ASC. The
     // alternative, leaving creator links unattributed, costs more every day.
     CCStore.wireLinks(document, { sourceToken: true });
+    // Android visitors: the same buttons, pointed at Google Play once it is live.
+    if (window.CCPlay) CCPlay.wireLinks(document);
     </script>
 </body>
 </html>

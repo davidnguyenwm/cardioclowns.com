@@ -23,6 +23,7 @@
     <meta name="theme-color" content="#E12D74">
     <title>Join a Cardio Clowns group 🤡</title>
     <script src="/appstore.js"></script>
+    <script src="/playstore.js"></script>
     <script src="/analytics.js"></script>
     <script>
         // Smart App Banner: app-argument carries this exact URL (with the
@@ -363,6 +364,13 @@
             // until the App Store id is filled in.
             var storeURL = CCStore.url(window.CC_JOIN_CAMPAIGN);
             if (storeURL) document.getElementById('cta').href = storeURL;
+            // Android visitors go to Google Play once it's live, with the group
+            // code (and the inviter's ref/sid) in the install referrer.
+            if (window.CCPlay && CCPlay.isLive() && CCPlay.isAndroid()) {
+                CCPlay.point(document.getElementById('cta'), CCPlay.url(window.CC_JOIN_CAMPAIGN, {
+                    code: valid ? code : '', ref: params.get('ref') || '', sid: params.get('sid') || ''
+                }));
+            }
 
             var btn = document.getElementById('copy');
             btn.textContent = t.copy;
